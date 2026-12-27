@@ -1,0 +1,64 @@
+# Architecture and data contracts
+
+[Overview](../README.md) · [Case study](case-study.md) · [Demo entry point](../pipeline/__main__.py)
+
+The deployment has two independently scheduled systems. The collector records what it observed and publishes a batch for review. A downstream workflow reads committed batches, evaluates fit and prepares documents. An applicant owns the final decision and the application status.
+
+![Collector, publication and the downstream human review workflow](pipeline.svg)
+
+## Following a single role
+
+The [fixture](../pipeline/fixtures.json) contains two Cedar Signal jobs with the same title. Their posting IDs are 101 and 102. One was already applied to through a link containing a tracking parameter.
+
+1. The Greenhouse adapter turns both records into [Job](../pipeline/model.py) objects. The provider, board and posting ID form a source key.
+2. [QueueIndex](../pipeline/history.py) removes known tracking parameters when comparing links. It matches the prior application to 102. The shared title alone cannot identify 101 as a duplicate.
+3. The collector stages 101 with its original publication evidence. The application for 102 stays untouched.
+4. The publisher reads the queue again when it prepares the write. A role already accounted for since collection can be suppressed before its first row is written. A conflict involving an already staged part stops the write for inspection.
+
+The demo uses an in-memory queue. The deployed publisher also inspects hyperlink targets, notes, prior run decisions and committed discovery rows.
+
+## What SQLite remembers
+
+| Table | Identity | Question answered |
+| --- | --- | --- |
+| `postings` | Provider + board + posting ID | When was this source record seen and what did it contain? |
+| `identities` | Identity evidence + job key | Do an employer-scoped requisition or canonical URL connect two observations? |
+| `snapshots` | Board | When did this board last return a complete listing? |
+| `job_decisions` | Run + source key | Which evidence led to a decision? |
+| `pending` | Job key | Which keys have been selected for later publication? |
+| `runs` | Run ID | Which exact payload was selected, and where did publication stop? |
+| `published` | Job key | Which committed run first accounted for this job? |
+
+A source key identifies a provider record. A job key can persist across multiple source records when the evidence supports a common identity. The schema permits conflicting identity mappings so the collector can flag ambiguity instead of silently choosing a match. Only a complete observation of a board can close an older posting by absence.
+
+The deployed scanner uses concurrent retrieval and a single SQLite writer. The demo consumes fixture pages sequentially so that failure cases can be reproduced without external timing dependencies.
+
+## How publication survives a lost response
+
+SQLite and the remote workbook commit independently. The publisher saves the batch payload locally before it attempts any external write. It uses a run ID and a stable part ID for every row. The run record counts distinct job keys separately from physical rows, because long job descriptions and compensation data can span multiple rows.
+
+![Recovery trace showing a lost response, the publisher reopening a saved batch, comparing stored rows and completing without duplicating them](replay.svg)
+
+| Evidence on retry | Action |
+| --- | --- |
+| Missing part, unchanged identity | Write only the missing part. |
+| Matching part already present | Reuse the stored part. |
+| Content changed, duplicate part, or conflicting identity | Stop and leave the run unresolved. |
+| Previously completed run with matching payload and counts | Return a replay receipt without rewriting it. |
+
+The deployment stores job text as literal strings. A description beginning with an equals sign should remain data. The [publication layer](../pipeline/publication.py) uses typed cell values and reads back the payload before the final marker. The local history advances after the marker is verified.
+
+### Boundaries of the guarantee
+
+The protocol assumes a coordinated publisher. It cannot prevent an independent spreadsheet editor from racing a read and a write. A completion marker proves a discovery handoff, while a separate record is needed to demonstrate screening or a completed document pair.
+
+The [simulator](../pipeline/replica.py) implements the ranges and write operations exercised by this snapshot. It preserves the receiver in memory across a SQLite connection restart. This tests application recovery logic without claiming to emulate network timing, permissions, concurrent editors or Google API quotas.
+
+## Timestamp semantics
+
+- **Original publication** can support a freshness claim when the provider supplies an appropriate field. The 24-hour window includes both boundaries.
+- **Last publication or modification** may reflect a refresh to an existing role.
+- **First observation** records when this installation first encountered the posting.
+- **Unknown** preserves uncertainty. The demo still considers the role.
+
+The offline snapshot uses UTC fields and a fixed scan reference for fixture classification. The deployment presents run times in Pacific time. [Regression tests](../tests/test_pipeline.py) cover boundary timestamps, URL aliases, incomplete listings and multipart writes.

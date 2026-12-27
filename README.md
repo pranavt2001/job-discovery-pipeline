@@ -1,0 +1,68 @@
+# Job discovery pipeline
+
+A Python pipeline that reconciles job postings from Greenhouse, Ashby and Lever against a history of jobs already seen, reviewed or applied to. It stages a shortlist for human review and can resume a spreadsheet write after a lost response.
+
+**[Run the offline demo](#run-the-offline-demo) · [Architecture](docs/architecture.md) · [Engineering case study](docs/case-study.md) · [Recovery tests](tests/test_recovery.py)**
+
+![System overview showing three job boards feeding normalization, SQLite reconciliation, verified publication to Sheets, and a separate workflow for screening and review.](docs/pipeline.svg)
+
+## Why this exists
+
+A job can appear under several URLs, get edited long after it opened, or disappear from an incomplete feed. A spreadsheet can accept a write while its caller sees a timeout. Any of these can make yesterday’s work look new again.
+
+The pipeline keeps a history of the evidence behind each decision. Its most useful question is **“What can the next run safely do?”**
+
+| Measured in one full discovery run | Result |
+| --- | ---: |
+| Employers / boards checked | 200 / 208 |
+| Source postings scanned | 25,670 |
+| Collection and classification time | 159.3 s |
+| Distinct candidates staged for screening | 519 |
+| Additional staging rows on replay | 0 |
+
+These are aggregate observations from the original deployment. The [case study](docs/case-study.md) accounts for every record and examines a separate run where three unreliable boards blocked 73 candidates. Staging counts do not measure job fit or applications submitted.
+
+## Run the offline demo
+
+From the repository root, use Python 3.9 or newer. The demo uses the standard library, six fictional records, a temporary SQLite database and an in-memory workbook. It needs no account, credentials, package install or network access.
+
+```bash
+python3 -m pipeline
+```
+
+The receiver saves the rows, then loses its response. The program closes the local database connection and reopens it to recover the interrupted batch.
+
+```text
+Read     6 records across 3 boards
+Filter   1 unlisted, 1 outside scope, 1 already applied
+Stage    3 candidates in demo-001
+Timeout  3 rows stored, acknowledgment lost
+Resume   0 new staging writes
+Replay   0 new staging writes
+Result   3 verified job keys, 3 staging rows
+```
+
+Compare the same data without a timeout and run the regression suite.
+
+```bash
+python3 -m pipeline --clean
+python3 -m unittest discover -s tests -v
+```
+
+Both paths should produce the same staged content. The [fault-injection tests](tests/test_recovery.py) also change a row between attempts and verify that the publisher stops before marking the batch complete.
+
+## Where to start reading the code
+
+| Question | Implementation |
+| --- | --- |
+| How do three APIs produce one record type? | [Feed adapters](pipeline/boards.py) and [job model](pipeline/model.py) |
+| Does an edit make an old job new? | [Timestamp provenance](pipeline/policy.py) |
+| How does the system recognize a repeat? | [Queue matching and SQLite history](pipeline/history.py) |
+| What happens after a timeout? | [Publication planner](pipeline/publication.py) and [workbook simulator](pipeline/replica.py) |
+| How does the example fit together? | [Demo orchestration](pipeline/__main__.py) and [fixtures](pipeline/fixtures.json) |
+
+## Scope of the public snapshot
+
+This repository contains adapted production code for parsing, identity matching, observation history, batch planning and publication verification. A small title filter replaces personal search criteria. Local fixtures replace live HTTP calls, and an in-memory workbook replaces the authenticated Google transport.
+
+The deployment diagram includes a separate ChatGPT workflow that screens staged roles and prepares documents in Drive. That workflow, live employer registry, OAuth setup, schedules and applicant records stay outside this repository. The applicant reviews the materials and submits applications manually.

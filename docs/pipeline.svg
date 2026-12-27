@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="548" viewBox="0 0 1080 548" role="img" aria-labelledby="title desc">
+<title id="title">Job discovery from employer feeds to applicant review</title>
+<desc id="desc">Three providers feed a Python collector. SQLite remembers job identities and decisions. A publisher writes and verifies batches in Google Sheets. Separate screening and document tasks prepare a queue for a person to review.</desc>
+<defs>
+  <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="12" refX="9" refY="6" orient="auto"><path d="M0 1 10 6 0 11Z" fill="#087762"/></marker>
+  <marker id="paper" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="12" refX="9" refY="6" orient="auto"><path d="M0 1 10 6 0 11Z" fill="#93e6c8"/></marker>
+  <style>
+   text{font-family:Arial,Helvetica,sans-serif;fill:#142f3e}
+   .label{font-family:monospace;font-size:16px;font-weight:600;letter-spacing:1.1px;fill:#096958}
+   .title{font-size:24px;font-weight:700}
+   .copy{font-size:19px;fill:#43606e}
+   .on{fill:#fff}
+   .sub{fill:#c7dbe2;font-size:19px}
+   .node{fill:white;stroke:#bed0d3;stroke-width:1.5}
+   .pipe{fill:none;stroke:#087762;stroke-width:2.5;marker-end:url(#arrow)}
+   .later{fill:none;stroke:#93e6c8;stroke-width:2.5;marker-end:url(#paper)}
+  </style>
+</defs>
+<rect width="1080" height="548" rx="18" fill="#f1f6f6"/>
+<text class="label" x="35" y="42">01   /   LOCAL DISCOVERY</text>
+<text class="label" x="1044" y="42" text-anchor="end">PYTHON + SQLITE</text>
+<rect class="node" x="35" y="69" width="202" height="168" rx="12"/>
+<text class="title" x="56" y="107">Job boards</text>
+<text class="copy" x="56" y="142">Greenhouse</text>
+<text class="copy" x="56" y="173">Ashby</text>
+<text class="copy" x="56" y="204">Lever</text>
+<path class="pipe" d="M237 153H278"/>
+<rect class="node" x="283" y="69" width="212" height="168" rx="12"/>
+<text class="title" x="304" y="107">Normalize</text>
+<text class="copy" x="304" y="142">Parse listings</text>
+<text class="copy" x="304" y="173">Check identity</text>
+<text class="copy" x="304" y="204">Apply filters</text>
+<path class="pipe" d="M495 153H536"/>
+<rect class="node" x="541" y="69" width="215" height="168" rx="12"/>
+<text class="title" x="562" y="107">Reconcile</text>
+<text class="copy" x="562" y="142">Compare history</text>
+<text class="copy" x="562" y="173">Resolve repeats</text>
+<text class="copy" x="562" y="204">Save the batch</text>
+<path class="pipe" d="M756 153H797"/>
+<rect x="802" y="69" width="243" height="168" rx="12" fill="#d8f3e9" stroke="#72bfa8" stroke-width="1.5"/>
+<text class="title" x="823" y="107">Publish to Sheets</text>
+<text class="copy" x="823" y="142">Write staging rows</text>
+<text class="copy" x="823" y="173">Read each part back</text>
+<text class="copy" x="823" y="204">Mark run complete</text>
+<path d="M0 301H1080V530Q1080 548 1062 548H18Q0 548 0 530Z" fill="#102f43"/>
+<text class="copy" x="35" y="277">Only complete, verified batches pass to screening.</text>
+<path class="pipe" d="M923 237V297"/>
+<text x="35" y="344" class="label" style="fill:#93e6c8">02   /   DOWNSTREAM WORKFLOW</text>
+<path class="later" d="M923 301V351Q923 367 907 367H82Q64 367 64 385V403"/>
+<text class="title on" x="35" y="437">Screen roles</text>
+<text class="sub" x="35" y="471">Check the job description</text>
+<text class="sub" x="35" y="498">against candidate evidence.</text>
+<path class="later" d="M311 430H368"/>
+<text class="title on" x="394" y="437">Prepare documents</text>
+<text class="sub" x="394" y="471">Add qualifying roles to the</text>
+<text class="sub" x="394" y="498">queue and link Drive files.</text>
+<path class="later" d="M663 430H720"/>
+<text class="title on" x="747" y="437">Review and apply</text>
+<text class="sub" x="747" y="471">The applicant checks the</text>
+<text class="sub" x="747" y="498">materials and submits.</text>
+</svg>

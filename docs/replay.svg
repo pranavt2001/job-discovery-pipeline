@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="624" viewBox="0 0 1080 624" role="img" aria-labelledby="title desc">
+<title id="title">A timeout after a successful write</title>
+<desc id="desc">The publisher saves its intended rows, writes a batch and loses the response. On restart it reloads the batch from SQLite, checks Sheets, and verifies the stored rows before finishing. A mismatch stops publication.</desc>
+<defs>
+  <marker id="arrow" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#117661"/></marker>
+  <style>
+   text{font:19px Arial,Helvetica,sans-serif;fill:#183848}
+   .head{font-weight:bold;font-size:21px;fill:white}
+   .cap{font:600 16px monospace;letter-spacing:1px;fill:#096958}
+   .lane{stroke:#a7bdc3;stroke-width:2;stroke-dasharray:5 6}
+   .send{fill:none;stroke:#117661;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+</defs>
+<rect width="1080" height="624" rx="18" fill="#f1f6f6"/>
+<text class="cap" x="38" y="42">RECOVERY TRACE   /   ILLUSTRATIVE FAILURE</text>
+<g fill="#102f43">
+<rect x="38" y="68" width="218" height="58" rx="10"/>
+<rect x="431" y="68" width="218" height="58" rx="10"/>
+<rect x="824" y="68" width="218" height="58" rx="10"/>
+</g>
+<g text-anchor="middle">
+<text class="head" x="147" y="104">SQLite</text><text class="head" x="540" y="104">Publisher</text><text class="head" x="933" y="104">Google Sheets</text>
+<path class="lane" d="M147 126V544 M540 126V544 M933 126V544"/>
+<text x="342" y="159">Save batch and mark publishing</text>
+<path class="send" d="M539 172H149"/>
+<text x="737" y="199">Set PUBLISHING and send rows</text>
+<path class="send" d="M541 211H931"/>
+<rect x="574" y="229" width="438" height="52" rx="9" fill="#ffead1" stroke="#eac091"/>
+<text x="793" y="262" style="fill:#873e0c;font-weight:bold">Rows saved. Response lost.</text>
+<path d="M40 305H1040" stroke="#849aa3" stroke-dasharray="3 5"/>
+<rect x="411" y="286" width="258" height="39" rx="8" fill="#d8f3e9"/>
+<text class="cap" x="540" y="311">NEXT INVOCATION</text>
+<text x="342" y="353">Load the same batch and run ID</text>
+<path class="send" d="M148 365H538"/>
+<text x="737" y="385">Read existing rows and marker</text>
+<path class="send" d="M541 397H931"/>
+<text x="737" y="424">Return matching rows</text>
+<path class="send" d="M932 436H543"/>
+<text x="737" y="463">Write and verify COMPLETED</text>
+<path class="send" d="M541 475H931"/>
+<text x="342" y="504">Commit verified job keys</text>
+<path class="send" d="M539 516H149"/>
+</g>
+<rect x="38" y="549" width="1004" height="53" rx="9" fill="#d8f3e9"/>
+<text x="540" y="582" text-anchor="middle" style="font-weight:bold;fill:#095444">Matching rows stay in place. Missing parts can be written. Conflicting content stops the run.</text>
+</svg>
