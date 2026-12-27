@@ -1,0 +1,80 @@
+[
+  {
+    "company": "Cedar Signal",
+    "provider": "greenhouse",
+    "board": "cedar-demo",
+    "pages": [
+      {
+        "meta": {
+          "total": 3
+        },
+        "jobs": [
+          {
+            "id": 101,
+            "title": "Data Engineer",
+            "absolute_url": "https://jobs.example.org/cedar/101",
+            "first_published": "2025-12-07T13:00:00Z",
+            "content": "<p>Design daily ingestion jobs for a satellite archive.</p>",
+            "requisition_id": "DE-7"
+          },
+          {
+            "id": 102,
+            "title": "Data Engineer",
+            "absolute_url": "https://jobs.example.org/cedar/102",
+            "first_published": "2025-12-07T12:00:00Z",
+            "content": "<p>Maintain an event processing service.</p>",
+            "requisition_id": "DE-8"
+          },
+          {
+            "id": 103,
+            "title": "Technical Writer",
+            "absolute_url": "https://jobs.example.org/cedar/103",
+            "content": "<p>Write field manuals.</p>"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "company": "Orchard Instruments",
+    "provider": "ashby",
+    "board": "orchard-demo",
+    "pages": [
+      {
+        "jobs": [
+          {
+            "id": "a1",
+            "title": "Backend Engineer",
+            "jobUrl": "https://jobs.example.org/orchard/a1",
+            "applyUrl": "https://apply.example.org/orchard/a1",
+            "publishedAt": "2025-12-07T10:00:00Z",
+            "descriptionPlain": "Build fault-tolerant services for field instruments.",
+            "isListed": true
+          },
+          {
+            "id": "a2",
+            "title": "Backend Engineer",
+            "isListed": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "company": "Marble Weather",
+    "provider": "lever",
+    "board": "marble-demo",
+    "pages": [
+      [
+        {
+          "id": "l1",
+          "text": "Data Engineer",
+          "hostedUrl": "https://jobs.example.org/marble/l1",
+          "createdAt": 1743523200000,
+          "descriptionPlain": "Process sensor observations and track data quality."
+        }
+      ],
+      []
+    ]
+  }
+]
