@@ -1,5 +1,6 @@
 """Publication planning and verified writes, with the network transport removed."""
 from abc import ABC, abstractmethod
+from collections import Counter
 import json
 import re
 
@@ -118,10 +119,64 @@ def consumer_outcomes(rows):
     return outcomes
 
 
-def committed_staging(registry, stage, runs):
+def coverage_metrics(registry, coverage):
+    """In this fixture each company owns one board. A retry has its own scope."""
+    boards = coverage["boards"]
+    statuses = Counter(b["status"] for b in boards)
+    full = coverage["retry_of"] is None and statuses["success"] == len(registry)
+    return {
+        "registered": len(registry), "attempted": len(boards),
+        "successful": statuses["success"], "partial": statuses["partial"],
+        "failed": statuses["failed"], "unsupported": 0,
+        "raw_postings": sum(b["raw"] for b in boards),
+        "distinct_active_postings": sum(len(b["ids"]) for b in boards),
+        "scan_status": "success" if full else "partial",
+        "verified_boards": statuses["success"], "board_scan_statuses": dict(statuses),
+    }
+
+
+def validate_coverage(registry, coverage, metrics, unresolved):
+    """Reconcile an attempt with the roster or the preceding receipt's missing boards."""
+    invalid = SheetsError("Invalid partial coverage evidence")
+    try:
+        roster = {(b["ats"], b["board_slug"]): b["name"] for b in registry}
+        retry = coverage["retry_of"]
+        expected = set(roster) if retry is None else unresolved.get(retry)
+        attempted, missing, allowed = set(), set(), set()
+        for item in coverage["boards"]:
+            key = item["provider"], item["board"]
+            raw, errors, ids = item["raw"], item["errors"], item["ids"]
+            if (key in attempted or roster[key] != item["company"] or
+                    type(raw) is not int or raw < 0 or type(errors) is not int or errors < 0 or
+                    type(item["complete"]) is not bool or not isinstance(ids, list)):
+                raise invalid
+            attempted.add(key)
+            if item["status"] == "success":
+                if (not item["complete"] or errors or len(ids) > raw or len(ids) != len(set(ids))
+                        or any(not isinstance(i, str) or not i for i in ids)):
+                    raise invalid
+                allowed.update((item["company"], *key, posting) for posting in ids)
+            else:
+                status = "partial" if raw or item["complete"] else "failed"
+                if item["status"] != status or not errors or ids:
+                    raise invalid
+                missing.add(key)
+        counts = coverage_metrics(registry, coverage)
+        if (len(roster) != len(registry) or attempted != expected or not (attempted - missing) or
+                counts["scan_status"] != "partial" or
+                any(type(metrics[k]) is not type(v) or metrics[k] != v for k, v in counts.items())):
+            raise invalid
+        return allowed, missing
+    except (KeyError, TypeError, AttributeError):
+        raise invalid from None
+
+
+def committed_staging(registry, stage, runs, *, unresolved=None):
     if not runs or runs[0] != RUN_HEADERS:
         raise SheetsError("Discovery Runs history is unavailable")
-    completed = {}
+    if unresolved is None:
+        unresolved = {}
+    completed, allowed, current_policy = {}, {}, set()
     for row in runs[1:]:
         if not row:
             continue
@@ -130,6 +185,27 @@ def committed_staging(registry, stage, runs):
         if row[4] == "COMPLETED":
             if row[0] in completed:
                 raise SheetsError("Duplicate completed marker")
+            try:
+                details = json.loads(row[19]) if len(row) > 19 and row[19] else []
+                if not isinstance(details, list):
+                    raise ValueError
+                policies = [d for d in details
+                            if isinstance(d, dict) and d.get("policy_version") == POLICY_VERSION]
+                if policies:
+                    current_policy.add(row[0])
+                if row[5] != "success" or any("coverage" in d for d in policies):
+                    policy, = policies
+                    coverage = policy["coverage"]
+                    if (policy["status"] != row[5] or policy["distinct_candidates"] != row[17] or
+                            policy["physical_staging_rows"] != row[18] or not timestamp(row[3])):
+                        raise ValueError
+                    metrics = coverage_metrics(registry, coverage)
+                    metrics.update(zip(RUN_HEADERS, row))
+                    metrics["distinct_active_postings"] = policy["active_postings"]
+                    allowed[row[0]], unresolved[row[0]] = validate_coverage(
+                        registry, coverage, metrics, unresolved)
+            except (ValueError, KeyError, TypeError, RecursionError):
+                raise SheetsError("Discovery Runs contains invalid source details") from None
             completed[row[0]] = row
     all_staged, v4_staged = QueueIndex(registry), QueueIndex(registry)
     seen = {}
@@ -146,15 +222,10 @@ def committed_staging(registry, stage, runs):
             continue
         if len(row) < 12 or not all(row[i] for i in (2, 5, 7, 8, 9, 11)):
             raise SheetsError("An earlier staging record lacks its primary identity")
-        run = completed[row[0]]
-        try:
-            details = json.loads(run[19]) if len(run) > 19 and run[19] else []
-        except (ValueError, TypeError, RecursionError):
-            raise SheetsError("Discovery Runs contains invalid source details") from None
-        if not isinstance(details, list):
-            raise SheetsError("Discovery Runs contains invalid source details")
+        if row[0] in allowed and (row[5], row[7], row[8], row[9]) not in allowed[row[0]]:
+            raise SheetsError("Staged posting outside verified coverage")
         indexes = [all_staged]
-        if any(isinstance(item, dict) and item.get("policy_version") == POLICY_VERSION for item in details):
+        if row[0] in current_policy:
             indexes.append(v4_staged)
         for index in indexes:
             index.add(row[5], url=row[11], requisition=row[10], source_key=row[2], extra_urls=row[12:13])
@@ -219,6 +290,8 @@ def run_row(run, state, candidate_count=0, stage_count=0, duplicates=0, now=None
             "physical_staging_rows": stage_count,
             "backlog_remaining": metrics.get("backlog_remaining", 0),
         })
+        if "coverage" in run:
+            details[-1]["coverage"] = run["coverage"]
     return [
         run["run_id"], run["started_at_utc"], run["scan_finished_at_utc"],
         now.astimezone(UTC).isoformat(timespec="seconds") if now else "", state,
@@ -230,13 +303,24 @@ def run_row(run, state, candidate_count=0, stage_count=0, duplicates=0, now=None
     ]
 
 
-def validate_new_manifest(run):
+def validate_new_manifest(run, registry, unresolved):
     metrics = run.get("metrics") or {}
     count = metrics.get("registered")
     boards = metrics.get("verified_boards")
     if run.get("policy_version") != POLICY_VERSION:
         raise SheetsError("Only a policy v4 manifest can publish new staging rows")
-    if (metrics.get("scan_status") != "success" or not count or not boards or
+    if "coverage" in run:
+        allowed, _ = validate_coverage(registry, run["coverage"], metrics, unresolved)
+        if run["employers"] != [{"company": b["company"], "status": b["status"]}
+                                for b in run["coverage"]["boards"]]:
+            raise SheetsError("Board summaries differ from coverage")
+        selected = set()
+        for job in run["candidates"]:
+            identity = job["company"], job["provider"], job["board"], job["posting_id"]
+            if identity not in allowed or identity in selected:
+                raise SheetsError("Candidate repeated or outside verified coverage")
+            selected.add(identity)
+    elif (metrics.get("scan_status") != "success" or not count or not boards or
             metrics.get("attempted") != count or metrics.get("successful") != count or
             metrics.get("board_scan_statuses") != {"success": boards} or
             any(metrics.get(key) for key in ("partial", "failed", "unsupported"))):
@@ -263,9 +347,12 @@ def publication_plan(run, registry, queue, existing_stage, existing_runs):
     run_position, existing = (run_positions[0] if run_positions else
                               (len(existing_runs) + 1, []))
     completed = len(existing) >= 5 and existing[4] == "COMPLETED"
-    if not completed:
-        validate_new_manifest(run)
-    staged, v4_staged = committed_staging(registry, existing_stage, existing_runs) if not completed else (None, None)
+    unresolved = {}
+    staged, v4_staged = committed_staging(registry, existing_stage, existing_runs, unresolved=unresolved)
+    if not completed or "coverage" in run:
+        validate_new_manifest(run, registry, unresolved)
+    if existing and not completed and existing != run_row(run, "PUBLISHING"):
+        raise SheetsError("In-progress marker differs from saved manifest")
     consumer_by_key = {}
     for outcome in queue.consumer_outcomes:
         consumer_by_key.setdefault(outcome[0], []).append(outcome)
@@ -324,6 +411,11 @@ def publication_plan(run, registry, queue, existing_stage, existing_runs):
     if completed:
         if rows or not existing[3] or existing[17:19] != [len(keys), total_parts]:
             raise SheetsError("Completed run does not match its saved staging rows")
+        if "coverage" in run or existing[5] == "partial":
+            expected = run_row(run, "COMPLETED", len(keys), total_parts, len(duplicate_keys),
+                               timestamp(existing[3]))
+            if expected != existing:
+                raise SheetsError("Completed marker differs from saved coverage")
         return {"already_completed": True, "keys": keys, "duplicate_keys": duplicate_keys,
                 "duplicate_evidence": [],
                 "row_count": total_parts}

@@ -2,13 +2,12 @@
 <title id="title">A timeout after a successful write</title>
 <desc id="desc">The publisher saves its intended rows, writes a batch and loses the response. On restart it reloads the batch from SQLite, checks Sheets, and verifies the stored rows before finishing. A mismatch stops publication.</desc>
 <defs>
-  <marker id="arrow" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#117661"/></marker>
   <style>
-   text{font:19px Arial,Helvetica,sans-serif;fill:#183848}
+   text{font-family:Arial,Helvetica,sans-serif;font-size:19px;fill:#183848}
    .head{font-weight:bold;font-size:21px;fill:white}
-   .cap{font:600 16px monospace;letter-spacing:1px;fill:#096958}
+   .cap{font-family:monospace;font-size:16px;font-weight:600;letter-spacing:1px;fill:#096958}
    .lane{stroke:#a7bdc3;stroke-width:2;stroke-dasharray:5 6}
-   .send{fill:none;stroke:#117661;stroke-width:2;marker-end:url(#arrow)}
+   .send{fill:none;stroke:#117661;stroke-width:2}
   </style>
 </defs>
 <rect width="1080" height="624" rx="18" fill="#f1f6f6"/>
@@ -19,7 +18,7 @@
 <rect x="824" y="68" width="218" height="58" rx="10"/>
 </g>
 <g text-anchor="middle">
-<text class="head" x="147" y="104">SQLite</text><text class="head" x="540" y="104">Publisher</text><text class="head" x="933" y="104">Google Sheets</text>
+<text class="head" style="fill:#ffffff" x="147" y="104">SQLite</text><text class="head" style="fill:#ffffff" x="540" y="104">Publisher</text><text class="head" style="fill:#ffffff" x="933" y="104">Google Sheets</text>
 <path class="lane" d="M147 126V544 M540 126V544 M933 126V544"/>
 <text x="342" y="159">Save batch and mark publishing</text>
 <path class="send" d="M539 172H149"/>
@@ -36,11 +35,12 @@
 <path class="send" d="M541 397H931"/>
 <text x="737" y="424">Return matching rows</text>
 <path class="send" d="M932 436H543"/>
-<text x="737" y="463">Write and verify COMPLETED</text>
+<text x="737" y="463">Verify the completion marker</text>
 <path class="send" d="M541 475H931"/>
 <text x="342" y="504">Commit verified job keys</text>
 <path class="send" d="M539 516H149"/>
 </g>
 <rect x="38" y="549" width="1004" height="53" rx="9" fill="#d8f3e9"/>
 <text x="540" y="582" text-anchor="middle" style="font-weight:bold;fill:#095444">Matching rows stay in place. Missing parts can be written. Conflicting content stops the run.</text>
+<path fill="#117661" d="M157 166l-10 6 10 6Z M923 205l10 6-10 6Z M530 359l10 6-10 6Z M923 391l10 6-10 6Z M551 430l-10 6 10 6Z M923 469l10 6-10 6Z M157 510l-10 6 10 6Z"/>
 </svg>

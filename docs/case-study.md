@@ -34,9 +34,11 @@ The publisher saves a manifest, compares actual stored parts with the expected p
 
 In a later incident, 205 boards succeeded, two returned HTTP 404 and one returned inconsistent posting identities. Three successive scans found the same 73 candidate keys across 40 employers. Every candidate came from a successful board. The strict completeness rule withheld all three publications.
 
-The original rule protected consumers from treating missing sources as an empty market. Its cost was availability. It also caused repeated collection of healthy boards. The snapshot retains that strict rule so the behavior is explicit and testable.
+The original rule made missing sources visible at the cost of delaying unrelated results. The deployed collector now isolates incomplete boards before identity matching. It can deliver work from complete boards with a partial coverage marker and retry unresolved boards separately. A verified partial delivery and a targeted retry have both occurred in the deployment. An attempted retry alone says nothing about whether a board recovered.
 
-**Proposed next iteration.** Track coverage by board and delivery by batch. Quarantine incomplete boards before they contribute identities. Deliver validated results from independent boards with an explicit partial-coverage flag, then retry only unresolved sources. Keep the global stop for invalid shared history, unavailable credentials or a failed verification. Validate consumer compatibility before enabling that policy.
+**What changed for readers?** Consumers must check two facts independently. They can use verified rows from a completed batch. They still need the coverage record before concluding that the entire roster was checked. A broken shared history or a conflicting write still stops delivery.
+
+The [offline example](../README.md#what-if-a-feed-is-incomplete) drops one record from a fictional response. It tests the isolation rule, shows the second batch filling the gap and replays both receipts. The example uses a successful retry to illustrate recovery. It makes no estimate of how often a real board will recover.
 
 ## Evidence and scope
 

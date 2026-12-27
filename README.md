@@ -1,6 +1,6 @@
 # Job discovery pipeline
 
-A Python pipeline that reconciles job postings from Greenhouse, Ashby and Lever against a history of jobs already seen, reviewed or applied to. It stages a shortlist for human review and can resume a spreadsheet write after a lost response.
+A Python pipeline that reconciles job postings from Greenhouse, Ashby and Lever against a history of jobs already seen, reviewed or applied to. It stages a shortlist for human review and can recover from both incomplete feeds and lost write responses.
 
 **[Run the offline demo](#run-the-offline-demo) · [Architecture](docs/architecture.md) · [Engineering case study](docs/case-study.md) · [Recovery tests](tests/test_recovery.py)**
 
@@ -51,6 +51,18 @@ python3 -m unittest discover -s tests -v
 
 Both paths should produce the same staged content. The [fault-injection tests](tests/test_recovery.py) also change a row between attempts and verify that the publisher stops before marking the batch complete.
 
+## What if a feed is incomplete?
+
+```bash
+python3 -m pipeline --partial
+```
+
+Cedar Signal promises three postings but returns two. Both records look valid. Using either one could change which jobs from other boards look like duplicates. The collector sets the whole page aside before matching identities.
+
+The two complete boards contribute two jobs. The retry reads only Cedar Signal and adds one more. Each receipt says **partial** because each batch covers only part of the roster. Together they cover all three boards. Replaying both writes zero additional rows.
+
+The [case study](docs/case-study.md) explains the original failure and why a completed write can still mean incomplete coverage.
+
 ## Where to start reading the code
 
 | Question | Implementation |
@@ -65,4 +77,4 @@ Both paths should produce the same staged content. The [fault-injection tests](t
 
 This repository contains adapted production code for parsing, identity matching, observation history, batch planning and publication verification. A small title filter replaces personal search criteria. Local fixtures replace live HTTP calls, and an in-memory workbook replaces the authenticated Google transport.
 
-The deployment diagram includes a separate ChatGPT workflow that screens staged roles and prepares documents in Drive. That workflow, live employer registry, OAuth setup, schedules and applicant records stay outside this repository. The applicant reviews the materials and submits applications manually.
+The diagram separates discovery from downstream screening and document preparation. A separate tracker reconciles staged work. The demo stops at delivery. It never evaluates a person's fit, prepares documents or submits applications. The applicant reviews the materials and decides whether to apply.

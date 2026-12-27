@@ -2,7 +2,7 @@
 
 [Overview](../README.md) · [Case study](case-study.md) · [Demo entry point](../pipeline/__main__.py)
 
-The deployment has two independently scheduled systems. The collector records what it observed and publishes a batch for review. A downstream workflow reads committed batches, evaluates fit and prepares documents. An applicant owns the final decision and the application status.
+The collector records what it observed and publishes verified batches for review. A separate tracker reconciles delivery with downstream work. Screening, document preparation and the applicant’s decision to submit each require their own evidence.
 
 ![Collector, publication and the downstream human review workflow](pipeline.svg)
 
@@ -16,6 +16,22 @@ The [fixture](../pipeline/fixtures.json) contains two Cedar Signal jobs with the
 4. The publisher reads the queue again when it prepares the write. A role already accounted for since collection can be suppressed before its first row is written. A conflict involving an already staged part stops the write for inspection.
 
 The demo uses an in-memory queue. The deployed publisher also inspects hyperlink targets, notes, prior run decisions and committed discovery rows.
+
+## Two kinds of completion
+
+A write receipt answers “Did the receiver store this batch?” Coverage answers “Which boards supplied complete evidence?” A successful write can cover just part of the roster.
+
+In the [partial demo](../README.md#what-if-a-feed-is-incomplete), Cedar Signal returns postings 101 and 102 but promises a third. The collector keeps the failure in its coverage record and skips that board before updating SQLite identities. The previous complete snapshot stays authoritative. The other two boards can proceed.
+
+| Attempt | Boards read | New keys | Receipt | Boards covered so far |
+| --- | --- | ---: | --- | ---: |
+| First pass | All three | 2 | Completed, partial | 2 of 3 |
+| Retry | Cedar Signal | 1 | Completed, partial | 3 of 3 |
+| Replay | None | 0 | Reuse both receipts | 3 of 3 |
+
+The [publisher](../pipeline/publication.py) checks the attempted boards against the roster or the preceding receipt’s missing boards. It checks each selected posting against successful boards in that attempt. A board with a complete empty list can support a verified zero. A failed-only attempt cannot. Inconsistent evidence stops the write.
+
+This example uses one board per fictional company and one retry. It omits production scheduling, cross-board identity corrections and live access. The [recovery tests](../tests/test_recovery.py) exercise the boundary between coverage and delivery.
 
 ## What SQLite remembers
 
