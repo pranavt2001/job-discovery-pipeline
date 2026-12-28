@@ -7,7 +7,8 @@ import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 from .model import Job, identity_url, iso, source_id_from_url
-from .policy import POLICY_VERSION, publication_label, verified_original
+from .policy import (POLICY_VERSION, publication_label, reading_state, resolve_role,
+                     review_set, verified_original)
 
 
 def normalized(value):
@@ -381,3 +382,110 @@ def consumer_disposition(outcomes):
             else:
                 return "consumer_terminal"
     return "freshness_reconsideration" if freshness_only else None
+
+
+class ReviewLedger:
+    """A disposable downstream store, independent of discovery and its receipts."""
+
+    def __init__(self, path, capacity):
+        if type(capacity) is not int or capacity < 0:
+            raise ValueError("Invalid review capacity")
+        self.db = sqlite3.connect(path)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS budget (
+                id INTEGER PRIMARY KEY CHECK (id = 1), capacity INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS attempts (
+                ticket INTEGER PRIMARY KEY, posting TEXT NOT NULL,
+                state TEXT NOT NULL, grade INTEGER CHECK (grade BETWEEN 0 AND 3));
+            CREATE UNIQUE INDEX IF NOT EXISTS one_outstanding
+                ON attempts(state) WHERE state = 'reserved';
+            CREATE TABLE IF NOT EXISTS protections (role TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS receipts (role TEXT PRIMARY KEY, plan TEXT NOT NULL);
+        """)
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO budget VALUES (1, ?)", (capacity,))
+        if self.db.execute("SELECT capacity FROM budget").fetchone()[0] != capacity:
+            self.close()
+            raise ValueError("Cannot change the capacity of an existing review")
+
+    def close(self):
+        self.db.close()
+
+    @staticmethod
+    def _key(option):
+        return json.dumps(asdict(option), sort_keys=True)
+
+    def readings(self, option):
+        rows = self.db.execute(
+            "SELECT grade FROM attempts WHERE posting=? AND state='complete' ORDER BY ticket",
+            (self._key(option),))
+        return tuple(row[0] for row in rows)
+
+    def _observe(self, options):
+        options = review_set(options)
+        role = options[0].role
+        if any(item.applied for item in options):
+            self.db.execute("INSERT OR IGNORE INTO protections VALUES (?)", (role,))
+        protected = self.db.execute("SELECT 1 FROM protections WHERE role=?", (role,)).fetchone()
+        return options, bool(protected)
+
+    def _outstanding(self):
+        return self.db.execute("SELECT 1 FROM attempts WHERE state='reserved'").fetchone() is not None
+
+    def reserve(self, options, code):
+        """Commit a slot before work starts. Uncertain attempts still consume capacity."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            options, protected = self._observe(options)
+            item = next((o for o in options if o.code == code), None)
+            if (protected or item is None or
+                    reading_state(item, self.readings(item)) not in ("unread", "recheck")):
+                return None
+            if self.db.execute("SELECT 1 FROM receipts WHERE role=?", (item.role,)).fetchone():
+                return None
+            if self._outstanding():
+                raise RuntimeError("Reconcile the outstanding attempt first")
+            remaining = self.db.execute("SELECT capacity - (SELECT COUNT(*) FROM attempts) FROM budget")
+            if remaining.fetchone()[0] <= 0:
+                return None
+            return self.db.execute("INSERT INTO attempts(posting, state) VALUES (?, 'reserved')",
+                                   (self._key(item),)).lastrowid
+
+    def finish(self, ticket, option, grade):
+        """Use None only after confirming the worker stopped without a usable reply."""
+        if type(ticket) is not int or (grade is not None and
+                                       (type(grade) is not int or grade not in range(4))):
+            raise ValueError("Invalid reading")
+        state = "abandoned" if grade is None else "complete"
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE attempts SET state=?, grade=? WHERE ticket=? AND posting=? AND state='reserved'",
+                (state, grade, ticket, self._key(option)))
+            if not changed.rowcount:
+                raise ValueError("Unknown, mismatched or spent reservation")
+
+    def _plan(self, options):
+        options, protected = self._observe(options)
+        readings = {o: self.readings(o) for o in options}
+        status, winner = ("protected", None) if protected else resolve_role(options, readings)
+        evidence = [(self._key(o), readings[o]) for o in options]
+        return status, winner, json.dumps([evidence, status, winner.code if winner else None])
+
+    def plan(self, options):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            return self._plan(options)
+
+    def record(self, plan, current):
+        """Recheck all alternatives and deduplicate the local handoff by role."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            observed = self._plan(current)
+            if observed != plan or observed[0] != "selected" or self._outstanding():
+                return "withheld"
+            _, winner, evidence = observed
+            prior = self.db.execute("SELECT plan FROM receipts WHERE role=?", (winner.role,)).fetchone()
+            if prior:
+                return "replayed" if prior[0] == evidence else "withheld"
+            self.db.execute("INSERT INTO receipts VALUES (?, ?)", (winner.role, evidence))
+            return "recorded"

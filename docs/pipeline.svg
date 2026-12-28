@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="548" viewBox="0 0 1080 548" role="img" aria-labelledby="title desc">
 <title id="title">Job discovery from employer feeds to applicant review</title>
-<desc id="desc">Three providers feed a Python collector. SQLite remembers job identities and decisions. A publisher writes and verifies batches in Google Sheets. Complete boards can deliver a partial batch. Screening, document preparation and human review are separate steps.</desc>
+<desc id="desc">Three providers feed a Python collector. SQLite remembers job identities and decisions. A publisher writes and verifies batches in Google Sheets. Complete boards can deliver a partial batch. The reviewer checks all postings for a role before choosing one. Document preparation and human submission remain separate.</desc>
 <defs>
   <style>
    text{font-family:Arial,Helvetica,sans-serif;fill:#142f3e}
@@ -45,9 +45,9 @@
 <path class="pipe" d="M923 237V297"/>
 <text x="35" y="344" class="label" style="fill:#93e6c8">02   /   DOWNSTREAM WORKFLOW</text>
 <path class="later" d="M923 301V351Q923 367 907 367H82Q64 367 64 385V403"/>
-<text class="title on" style="fill:#ffffff" x="35" y="437">Screen roles</text>
-<text class="sub" style="fill:#c7dbe2" x="35" y="471">Check the job description</text>
-<text class="sub" style="fill:#c7dbe2" x="35" y="498">against candidate evidence.</text>
+<text class="title on" style="fill:#ffffff" x="35" y="437">Review alternatives</text>
+<text class="sub" style="fill:#c7dbe2" x="35" y="471">Check each posting.</text>
+<text class="sub" style="fill:#c7dbe2" x="35" y="498">Hold conflicting readings.</text>
 <path class="later" d="M311 430H368"/>
 <text class="title on" style="fill:#ffffff" x="394" y="437">Prepare documents</text>
 <text class="sub" style="fill:#c7dbe2" x="394" y="471">Prepare materials for</text>

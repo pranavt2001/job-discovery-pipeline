@@ -2,7 +2,7 @@
 
 A Python pipeline that reconciles job postings from Greenhouse, Ashby and Lever against a history of jobs already seen, reviewed or applied to. It stages a shortlist for human review and can recover from both incomplete feeds and lost write responses.
 
-**[Run the offline demo](#run-the-offline-demo) · [Architecture](docs/architecture.md) · [Engineering case study](docs/case-study.md) · [Recovery tests](tests/test_recovery.py)**
+**[Run the offline demo](#run-the-offline-demo) · [Review alternatives](#one-role-two-postings) · [Architecture](docs/architecture.md) · [Engineering case study](docs/case-study.md) · [Recovery tests](tests/test_recovery.py)**
 
 ![System overview showing three job boards feeding normalization, SQLite reconciliation, verified publication to Sheets, and a separate workflow for screening and review.](docs/pipeline.svg)
 
@@ -63,6 +63,27 @@ The two complete boards contribute two jobs. The retry reads only Cedar Signal a
 
 The [case study](docs/case-study.md) explains the original failure and why a completed write can still mean incomplete coverage.
 
+## One role, two postings
+
+A radio archive lists one opening at two sites. East Point gets a strong recommendation. West Bay still needs a second reading when the worker stops. Is the role ready to hand off?
+
+```bash
+python3 -m pipeline --review
+```
+
+```text
+East     match pending
+West     recheck interrupted
+Resume   selected East Point desk-E
+Handoff  recorded
+Replay   replayed
+Result   1 role receipt
+```
+
+The [review ledger](pipeline/history.py) saves the East Point result and reserves each attempt before work starts. After reopening SQLite, the demo accounts for the interrupted attempt and retries only the missing reading. West Bay can now be ruled out. The choice keeps East Point’s duties, location and application reference together.
+
+The example uses scripted grades. A disagreement holds the role for review. Changing either posting invalidates an earlier handoff plan. The [case study](docs/case-study.md#4-one-role-two-postings) explains why the extra check matters.
+
 ## Where to start reading the code
 
 | Question | Implementation |
@@ -71,10 +92,11 @@ The [case study](docs/case-study.md) explains the original failure and why a com
 | Does an edit make an old job new? | [Timestamp provenance](pipeline/policy.py) |
 | How does the system recognize a repeat? | [Queue matching and SQLite history](pipeline/history.py) |
 | What happens after a timeout? | [Publication planner](pipeline/publication.py) and [workbook simulator](pipeline/replica.py) |
+| When can several postings produce one decision? | [Review rules](pipeline/policy.py), [posting model](pipeline/model.py) and [restart tests](tests/test_recovery.py) |
 | How does the example fit together? | [Demo orchestration](pipeline/__main__.py) and [fixtures](pipeline/fixtures.json) |
 
 ## Scope of the public snapshot
 
 This repository contains adapted production code for parsing, identity matching, observation history, batch planning and publication verification. A small title filter replaces personal search criteria. Local fixtures replace live HTTP calls, and an in-memory workbook replaces the authenticated Google transport.
 
-The diagram separates discovery from downstream screening and document preparation. A separate tracker reconciles staged work. The demo stops at delivery. It never evaluates a person's fit, prepares documents or submits applications. The applicant reviews the materials and decides whether to apply.
+The diagram separates discovery from downstream screening and document preparation. The discovery demos stop at delivery. The separate review simulation records a local decision using fictional inputs. It never calls a model, evaluates a real person, prepares documents or submits applications. The applicant reviews the materials and decides whether to apply.

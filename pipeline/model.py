@@ -183,3 +183,28 @@ def add_date(job, field_name, value, source):
         job.timestamp_sources[field_name] = {"source": source, "confidence": "provider"}
     elif value is not None:
         job.timestamp_sources[field_name] = {"source": source, "confidence": "invalid"}
+
+
+@dataclass(frozen=True)
+class PostingOption:
+    """A single verified alternative in the offline review example."""
+
+    role: str
+    code: str
+    edition: int
+    location: str
+    target: str
+    duties: str
+    availability: str = "open"
+    applied: bool = False
+    required_badge: str = ""
+    cited_badge: str = ""
+
+    def __post_init__(self):
+        fields = (self.role, self.code, self.location, self.target, self.duties)
+        if (not all(isinstance(v, str) and v.strip() for v in fields)
+                or type(self.edition) is not int or self.edition < 1
+                or self.availability not in ("open", "closed", "unknown")
+                or type(self.applied) is not bool
+                or not all(isinstance(b, str) for b in (self.required_badge, self.cited_badge))):
+            raise ValueError("Invalid posting evidence")

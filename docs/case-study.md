@@ -40,6 +40,16 @@ The original rule made missing sources visible at the cost of delaying unrelated
 
 The [offline example](../README.md#what-if-a-feed-is-incomplete) drops one record from a fictional response. It tests the isolation rule, shows the second batch filling the gap and replays both receipts. The example uses a successful retry to illustrate recovery. It makes no estimate of how often a real board will recover.
 
+## 4. One role, two postings
+
+**Offline scenario.** Suppose the first posting for an opening gets a negative reading and a second posting has different duties. Rejecting the entire role now would make the result depend on feed order. Taking the location from one posting and the application reference from the other could produce an option that never existed.
+
+The [review example](../README.md#one-role-two-postings) keeps both alternatives until the evidence is complete. One location already has a match when the other needs another reading. The interruption costs a slot. Restarting preserves the first location’s result and the outstanding reservation. Once the worker is confirmed stopped, a new attempt can finish the second location.
+
+Waiting for every alternative increases latency. It also makes a stale proposal detectable. One [regression test](../tests/test_recovery.py) changes the losing posting’s application reference while keeping the winner intact. The ledger refuses the old proposal but keeps the winner’s evidence. Another test reverses the input order and confirms that the handoff still has one receipt.
+
+This simulation tests recovery and decision consistency. Its scripted readings provide no evidence about the accuracy of a live evaluator.
+
 ## Evidence and scope
 
-The counts above are aggregate deployment observations from run manifests, publication receipts and local decision records. Source-level dispositions are mutually exclusive in the table. A posting can still have multiple exclusion reasons. Private logs and application history are intentionally omitted. The included tests establish the behavior of this public snapshot independently of those measurements.
+The historical figures in sections 1 through 3 are aggregate deployment observations from run manifests, publication receipts and local decision records. Source-level dispositions are mutually exclusive in the table. A posting can still have multiple exclusion reasons. Private logs and application history are intentionally omitted. The included tests establish the behavior of this public snapshot independently of those measurements.

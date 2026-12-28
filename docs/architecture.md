@@ -33,6 +33,29 @@ The [publisher](../pipeline/publication.py) checks the attempted boards against 
 
 This example uses one board per fictional company and one retry. It omits production scheduling, cross-board identity corrections and live access. The [recovery tests](../tests/test_recovery.py) exercise the boundary between coverage and delivery.
 
+## Reviewing alternatives
+
+The [review simulation](../README.md#one-role-two-postings) begins after discovery. Its fixture supplies a verified group of postings for one role. The two same-title jobs in the earlier example are deliberately separate. A title cannot establish that two listings represent one opening.
+
+The [posting model](../pipeline/model.py) keeps each location, application reference, description and edition together. The caller marks availability unknown when source evidence is incomplete or stale and increments the edition when a posting reopens. A required fictional badge needs an exact citation. Another badge with a similar name leaves the option unresolved.
+
+The simulation uses a separate temporary database. These are its four tables.
+
+| Table | Invariant |
+| --- | --- |
+| `attempts` | Each reservation counts once, including lost work. A reply must name the reserved posting version and an unused ticket. |
+| `budget` | Workers share a fixed allowance across restarts. A different limit cannot reopen the same database. |
+| `protections` | Seeing an application on any alternative protects the role even if that posting disappears. |
+| `receipts` | A role can record one local handoff. Replaying the same evidence returns the saved result. |
+
+A short SQLite transaction reserves an attempt. The worker runs outside that transaction. One outstanding request blocks further reservations and handoffs until the result arrives or the caller confirms that work stopped. Losing a response never replenishes the allowance.
+
+The [fictional rubric](../pipeline/policy.py) uses grades zero through three. Two or three count as a match. A first grade of one or two requires a separate reading. Both readings must agree on the outcome. The first grade determines rank, and posting code breaks ties. A dispute, missing evidence or unfinished alternative keeps the decision open.
+
+The ledger stores readings against the full posting version and binds a handoff plan to the entire sorted set. It rechecks the caller’s current set immediately before recording a receipt. A changed alternative invalidates the plan, while an unchanged posting keeps its readings. The caller is responsible for supplying current, complete membership. The demo cannot detect a change absent from its inputs.
+
+These receipts demonstrate local replay safety only. The [write recovery trace](replay.svg) describes the separate discovery publisher. Neither receipt authorizes document preparation or submission.
+
 ## What SQLite remembers
 
 | Table | Identity | Question answered |

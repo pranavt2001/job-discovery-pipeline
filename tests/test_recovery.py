@@ -1,13 +1,17 @@
 """Integration and fault-injection checks for the offline portfolio snapshot."""
 from contextlib import redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from io import StringIO
 import json
 from unittest import TestCase
 from unittest.mock import patch
 
-from pipeline.__main__ import FIXTURES, collect, demo, partial_demo
-from pipeline.history import History
+from pipeline.__main__ import FIXTURES, collect, demo, partial_demo, review_demo
+from pipeline.history import History, ReviewLedger
+from pipeline.model import PostingOption
 from pipeline.publication import SheetsError, cell, committed_staging
 from pipeline.replica import LostResponse, MemorySheets
 from tests.test_pipeline import GREENHOUSE, job, manifest
@@ -176,3 +180,144 @@ class CoverageTests(TestCase):
                 with self.assertRaises(SheetsError):
                     self.book.publish(run, registry)
                 row[column] = previous
+
+
+class ReviewTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "review.sqlite"
+        self.book = ReviewLedger(self.path, capacity=4)
+        self.addCleanup(self.book.close)
+        self.a = PostingOption("atlas", "A", 1, "Hill", "desk-A", "Index maps")
+        self.b = PostingOption("atlas", "B", 1, "Lake", "desk-B", "Survey lakes")
+        self.pair = (self.a, self.b)
+
+    def grade(self, option, *values):
+        for value in values:
+            ticket = self.book.reserve(self.pair, option.code)
+            self.assertIsNotNone(ticket)
+            self.book.finish(ticket, option, value)
+
+    def test_demo_restarts_and_replays_once(self):
+        with redirect_stdout(StringIO()) as out:
+            review_demo()
+        self.assertEqual(out.getvalue().splitlines(), [
+            "East     match pending", "West     recheck interrupted",
+            "Resume   selected East Point desk-E", "Handoff  recorded",
+            "Replay   replayed", "Result   1 role receipt"])
+
+    def test_no_early_rejection_and_no_mixed_terms(self):
+        self.grade(self.a, 0)
+        self.assertEqual(self.book.plan(self.pair)[:2], ("waiting", None))
+        self.grade(self.b, 2)
+        self.assertEqual(self.book.plan(self.pair)[0], "waiting")
+        self.grade(self.b, 3)
+        plan = self.book.plan(self.pair)
+        self.assertEqual(plan[:2], ("selected", self.b))
+        self.assertEqual(self.book.record(plan, self.pair), "recorded")
+        self.assertEqual(self.book.record(plan, reversed(self.pair)), "replayed")
+        self.assertIsNone(self.book.reserve((replace(self.b, edition=2),), "B"))
+
+    def test_tie_uses_stable_code_and_first_grade(self):
+        self.grade(self.b, 2, 3)
+        self.grade(self.a, 2, 2)
+        self.assertEqual(self.book.plan(reversed(self.pair))[1], self.a)
+
+    def test_disagreement_blocks_even_a_known_match(self):
+        self.grade(self.a, 3)
+        self.grade(self.b, 1, 2)
+        plan = self.book.plan(self.pair)
+        self.assertEqual(plan[:2], ("disputed", None))
+        self.assertIsNone(self.book.reserve(self.pair, "B"))
+        self.assertEqual(self.book.record(plan, self.pair), "withheld")
+
+    def test_miss_requires_complete_evidence(self):
+        self.grade(self.a, 1, 0)
+        self.grade(self.b, 0)
+        self.assertEqual(self.book.plan(self.pair)[0], "miss")
+        closed = replace(self.a, availability="closed")
+        self.assertEqual(self.book.plan((closed,))[0], "closed")
+        unknown = replace(self.b, availability="unknown")
+        self.assertEqual(self.book.plan((closed, unknown))[0], "waiting")
+
+    def test_outage_preserves_prior_work_until_a_fresh_check(self):
+        self.grade(self.a, 3)
+        self.grade(self.b, 0)
+        plan = self.book.plan(self.pair)
+        stale = (self.a, replace(self.b, availability="unknown"))
+        self.assertEqual(self.book.plan(stale)[0], "match pending")
+        self.assertEqual(self.book.record(plan, stale), "withheld")
+        self.assertEqual(self.book.plan(self.pair), plan)
+        self.assertIsNone(self.book.reserve(self.pair, "A"))
+
+    def test_changed_alternative_invalidates_plan_only(self):
+        self.grade(self.a, 3)
+        self.grade(self.b, 0)
+        plan = self.book.plan(self.pair)
+        for update in (dict(target="other"), dict(edition=2), dict(duties="Map trails")):
+            changed = replace(self.b, **update)
+            self.assertEqual(self.book.record(plan, (self.a, changed)), "withheld")
+            self.assertEqual(self.book.readings(changed), ())
+        self.assertEqual(self.book.record(plan, (self.a,)), "withheld")
+        self.assertEqual(self.book.readings(self.a), (3,))
+        self.assertEqual(self.book.db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0], 0)
+
+    def test_applied_alternative_remains_protected_after_restart(self):
+        self.grade(self.a, 3)
+        self.grade(self.b, 0)
+        changed = (self.a, replace(self.b, applied=True, availability="closed"))
+        self.assertEqual(self.book.record(self.book.plan(self.pair), changed), "withheld")
+        self.book.close()
+        other = ReviewLedger(self.path, capacity=4)
+        self.addCleanup(other.close)
+        self.assertEqual(other.plan((self.a,))[0], "protected")
+        self.assertIsNone(other.reserve((self.a,), "A"))
+        self.assertEqual(other.plan((replace(self.a, role="another"),))[0], "waiting")
+
+    def test_badge_requires_specific_evidence(self):
+        gated = replace(self.a, required_badge="Map survey", cited_badge="Map design")
+        self.assertIsNone(self.book.reserve((gated,), "A"))
+        self.assertEqual(self.book.plan((gated,))[0], "waiting")
+        supported = replace(gated, cited_badge="Map survey")
+        self.assertIsNotNone(self.book.reserve((supported,), "A"))
+
+    def test_workers_share_capacity_and_ambiguous_attempts(self):
+        second = ReviewLedger(self.path, capacity=4)
+        self.addCleanup(second.close)
+        ticket = self.book.reserve(self.pair, "A")
+        with self.assertRaises(RuntimeError):
+            second.reserve(self.pair, "B")
+        second.finish(ticket, self.a, None)
+        self.grade(self.a, 1, 0)
+        self.grade(self.b, 2)
+        self.assertIsNone(second.reserve(self.pair, "B"))
+        self.assertEqual(second.plan(self.pair)[0], "waiting")
+        with self.assertRaises(ValueError):
+            ReviewLedger(self.path, capacity=8)
+
+    def test_ticket_cannot_be_reused_or_redirected(self):
+        ticket = self.book.reserve(self.pair, "A")
+        for option, grade in ((self.b, 3), (replace(self.a, edition=2), 3),
+                              (self.a, True), (self.a, 9)):
+            with self.assertRaises(ValueError):
+                self.book.finish(ticket, option, grade)
+        self.book.finish(ticket, self.a, 2)
+        with self.assertRaises(ValueError):
+            self.book.finish(ticket, self.a, 3)
+
+    def test_empty_duplicate_or_mixed_roles_fail_closed(self):
+        for invalid in ((), (self.a, self.a), (self.a, replace(self.b, role="other"))):
+            with self.assertRaises(ValueError):
+                self.book.plan(invalid)
+        with self.assertRaises(ValueError):
+            replace(self.a, availability="missing")
+
+    def test_missing_reply_blocks_a_stale_handoff(self):
+        self.grade(self.a, 3)
+        plan = self.book.plan((self.a,))
+        ticket = self.book.reserve(self.pair, "B")
+        self.assertEqual(self.book.record(plan, (self.a,)), "withheld")
+        self.book.finish(ticket, self.b, 0)
+        self.assertEqual(self.book.record(plan, self.pair), "withheld")
+        self.assertEqual(self.book.record(self.book.plan(self.pair), self.pair), "recorded")

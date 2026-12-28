@@ -9,8 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .boards import scan_board
-from .history import History
-from .model import UTC, iso
+from .history import History, ReviewLedger
+from .model import PostingOption, UTC, iso
 from .policy import CONFIRMED_FRESHNESS, POLICY_VERSION, UNVERIFIED_ORIGINAL, publication_priority
 from .publication import coverage_metrics
 from .replica import LostResponse, MemorySheets
@@ -178,13 +178,42 @@ def demo(timeout=True):
     return sheets
 
 
+def review_demo():
+    """Resume an interrupted review of two postings for one fictional role."""
+    east = PostingOption("radio", "east", 1, "East Point", "desk-E", "Catalog radio signals")
+    west = PostingOption("radio", "west", 1, "West Bay", "desk-W", "Repair radio receivers")
+    options = (east, west)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "review.sqlite"
+        with closing(ReviewLedger(path, capacity=4)) as book:
+            book.finish(book.reserve(options, east.code), east, 3)
+            print(f"East     {book.plan(options)[0]}")
+            book.finish(book.reserve(options, west.code), west, 1)
+            lost = book.reserve(options, west.code)
+            print("West     recheck interrupted")
+        with closing(ReviewLedger(path, capacity=4)) as book:
+            # The fictional worker has stopped. Its lost attempt still counts.
+            book.finish(lost, west, None)
+            book.finish(book.reserve(options, west.code), west, 0)
+            plan = book.plan(options)
+            status, winner, _ = plan
+            print(f"Resume   {status} {winner.location} {winner.target}")
+            print(f"Handoff  {book.record(plan, options)}")
+            print(f"Replay   {book.record(plan, tuple(reversed(options)))}")
+            count = book.db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
+            print(f"Result   {count} role receipt")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument("--clean", action="store_true", help="skip the simulated timeout")
     scenario.add_argument("--partial", action="store_true", help="retry one incomplete board")
+    scenario.add_argument("--review", action="store_true", help="recover a fictional role review")
     args = parser.parse_args()
-    if args.partial:
+    if args.review:
+        review_demo()
+    elif args.partial:
         partial_demo()
     else:
         demo(timeout=not args.clean)
