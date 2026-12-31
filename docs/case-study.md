@@ -50,6 +50,22 @@ Waiting for every alternative increases latency. It also makes a stale proposal 
 
 This simulation tests recovery and decision consistency. Its scripted readings provide no evidence about the accuracy of a live evaluator.
 
+## 5. A missing reply
+
+**Offline scenario.** A receiver accepts a handoff, but the worker stops before saving the response. A second worker sees the same posting in the next scan. The item still looks eligible. Should it try again?
+
+For staging rows the publisher can compare stored values and fill in missing parts. The fictional receiver in the [handoff demo](../README.md#when-a-board-changes) offers no equivalent lookup for missing parts. The worker reserves one attempt before delivery. After a restart the journal shows uncertainty until a receipt matches the source, scan and package revision. A second attempt remains blocked even if the worker presents a newer package.
+
+The cost is a possible delay. If the worker stopped just before sending, the reservation still exists. A person would need to investigate an unresolved case. The demo shows duplicate prevention and receipt matching. It cannot guarantee that a receiver performed an action exactly once.
+
+The [tests](../tests/test_recovery.py) exercise two database connections, a changed listing, a disabled upload, a policy rollback and a conflicting receipt. The example treats a form observation as supplied evidence and keeps the final application decision with the applicant.
+
+## 6. How far does an earlier scan reach?
+
+The deployed registry grew from 208 to 304 boards. Rewriting the expected total in a report would leave 96 boards with no observations. Scanning every source again would repeat work on unchanged boards. The collector compares the latest observation for each board with the settings used to collect it. A newly added board needs its own evidence. A revised board also needs another scan, even when its posting count stays the same.
+
+The [board journal](../pipeline/history.py) demonstrates the rule on a single collection window. The [tests](../tests/test_recovery.py) add a board, switch a policy and reverse that switch. A new board starts uncovered. An older successful scan cannot override a more recent failed attempt.
+
 ## Evidence and scope
 
-The historical figures in sections 1 through 3 are aggregate deployment observations from run manifests, publication receipts and local decision records. Source-level dispositions are mutually exclusive in the table. A posting can still have multiple exclusion reasons. Private logs and application history are intentionally omitted. The included tests establish the behavior of this public snapshot independently of those measurements.
+The two roster sizes come from separate configuration snapshots. They measure configured scope. Successful retrieval requires a separate receipt for each board. The historical figures in sections 1 through 3 are aggregate deployment observations from run manifests, publication receipts and local decision records. Source-level dispositions are mutually exclusive in the table. A posting can still have multiple exclusion reasons. Private logs and application history are intentionally omitted. The included tests establish the behavior of this public snapshot independently of those measurements.

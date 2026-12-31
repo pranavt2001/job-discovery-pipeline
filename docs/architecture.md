@@ -33,6 +33,23 @@ The [publisher](../pipeline/publication.py) checks the attempted boards against 
 
 This example uses one board per fictional company and one retry. It omits production scheduling, cross-board identity corrections and live access. The [recovery tests](../tests/test_recovery.py) exercise the boundary between coverage and delivery.
 
+## Board revisions and handoff receipts
+
+The [handoff example](../README.md#when-a-board-changes) has its own SQLite journal for one collection window. It uses the single-page fixture and a stricter intake contract. Existing connector defaults stay unchanged.
+
+| Question | Required evidence | What breaks the match |
+| --- | --- | --- |
+| Is the board covered? | The latest attempt completed under the current company, provider, board, endpoint and policy. | A missing attempt, changed settings or a newer failure |
+| Is this posting current? | The normalized record matches the saved listing field for field. | A change to the title, route or any other stored field |
+| Can the worker reserve a handoff? | A matching form check for this scan with an enabled upload and an accepting form | A future check, a check at least 60 simulated seconds old or an existing reservation |
+| Is delivery confirmed? | A receipt for the same source key, scan and package revision | A missing, conflicting or unrelated receipt |
+
+A new board starts uncovered. Adding it leaves earlier observations for unchanged boards usable. A complete empty response counts as coverage. The [journal](../pipeline/history.py) records each attempt before parsing, so even a failed refresh supersedes the previous success. Looking up the latest attempt before comparing settings prevents an old success from resurfacing after a rollback.
+
+The [listing check](../pipeline/boards.py) compares the reported endpoint with the configured one and checks the advertised count when supplied. It requires a Boolean listing status and explicit, unique IDs for visible jobs. In this fixture both routes end in the posting ID. These checks model a single feed contract. They do not establish website ownership or inspect real redirects.
+
+The reservation transaction checks the saved listing and form together, then inserts a row keyed by the posting. SQLite serializes competing reservations. A confirmation can arrive later, even after a new scan. The receiver reference can be read again but cannot be replaced. No expiry automatically frees an uncertain reservation.
+
 ## Reviewing alternatives
 
 The [review simulation](../README.md#one-role-two-postings) begins after discovery. Its fixture supplies a verified group of postings for one role. The two same-title jobs in the earlier example are deliberately separate. A title cannot establish that two listings represent one opening.

@@ -219,3 +219,47 @@ def scan_board(company, http, cutoff):
     except (SourceError, KeyError, ValueError, TypeError, AttributeError) as exc:
         result.errors.append(str(exc))
     return result
+
+
+def checked_listing(board, endpoint, payload):
+    """Read a single jobs array under the stricter onboarding contract."""
+    if endpoint != board.endpoint or board.provider not in ADAPTERS:
+        raise SourceError("Unreviewed board route")
+    rows = list_field(payload, "jobs")
+    details = payload.get("meta")
+    if details is not None and not isinstance(details, dict):
+        raise SourceError("Invalid listing details")
+    total = (details or {}).get("total", len(rows))
+    if type(total) is not int or total != len(rows):
+        raise SourceError("Inconsistent listing count")
+    company = {"name": board.company, "ats": board.provider, "board_slug": board.slug}
+    seen, jobs = set(), []
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("isListed")) is not bool:
+            raise SourceError("Missing listing status")
+        if not row["isListed"]:
+            continue
+        code = row.get("id")
+        if not isinstance(code, str) or not code.strip() or code != code.strip() or code in seen:
+            raise SourceError("Missing or repeated posting identity")
+        seen.add(code)
+        for field in ("jobUrl", "applyUrl"):
+            route = row.get(field)
+            if not isinstance(route, str) or re.search(r"[\s\\]", route):
+                raise SourceError("Missing posting route")
+            try:
+                parts = urlsplit(route)
+            except ValueError as error:
+                raise SourceError("Invalid posting route") from error
+            if (parts.scheme != "https" or not parts.hostname or parts.netloc != parts.hostname
+                    or parts.fragment or parts.path.rstrip("/").split("/")[-1] != code):
+                raise SourceError("Posting route does not match the listing")
+        try:
+            job = ADAPTERS[board.provider](company, row, None, None, [])
+            if (not job or job.posting_id != code or job.apply_url != row["applyUrl"]
+                    or not job.description.strip()):
+                raise SourceError("Incomplete posting")
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise SourceError("Invalid posting data") from error
+        jobs.append(job)
+    return jobs

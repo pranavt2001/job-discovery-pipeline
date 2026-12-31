@@ -2,15 +2,15 @@
 import argparse
 from collections import Counter
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .boards import scan_board
-from .history import History, ReviewLedger
-from .model import PostingOption, UTC, iso
+from .history import BoardJournal, History, ReviewLedger
+from .model import BoardSpec, FormCheck, PostingOption, UTC, iso
 from .policy import CONFIRMED_FRESHNESS, POLICY_VERSION, UNVERIFIED_ORIGINAL, publication_priority
 from .publication import coverage_metrics
 from .replica import LostResponse, MemorySheets
@@ -204,14 +204,45 @@ def review_demo():
             print(f"Result   {count} role receipt")
 
 
+def handoff_demo():
+    """Recheck a revised board and resolve a lost reply without sending twice."""
+    fixture = json.loads(FIXTURES.read_text(encoding="utf-8"))[1]
+    page = fixture["pages"][0]
+    board = BoardSpec(fixture["company"], fixture["provider"], fixture["board"], "feed-A", 1)
+    revised = replace(board, policy=2)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "board.sqlite"
+        with closing(BoardJournal(path)) as book:
+            first, jobs = book.observe(board, board.endpoint, page)
+            job, = jobs
+            form = FormCheck(job.source_key, job.apply_url, first, 10, True, True)
+            print(f"Refresh  {len(book.due([revised]))} board after a policy change")
+            scan, jobs = book.observe(revised, revised.endpoint, page)
+            job, = jobs
+            print(f"Old form {book.reserve(revised, job, form, 'draft-2', 15)}")
+            current = replace(form, scan=scan, checked=16)
+            print(f"Handoff  {book.reserve(revised, job, current, 'draft-2', 17)}")
+            # A fictional receiver saved the packet. Its reply never arrived.
+            receipt = (job.source_key, scan, "draft-2", "sample-7")
+        with closing(BoardJournal(path)) as book:
+            print(f"Restart  {book.status(job.source_key)}")
+            print(f"Retry    {book.reserve(revised, job, current, 'draft-2', 18)}")
+            book.confirm(*receipt)
+            book.confirm(*receipt)
+            print(f"Receipt  {book.status(job.source_key)}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument("--clean", action="store_true", help="skip the simulated timeout")
     scenario.add_argument("--partial", action="store_true", help="retry one incomplete board")
     scenario.add_argument("--review", action="store_true", help="recover a fictional role review")
+    scenario.add_argument("--handoff", action="store_true", help="verify a revised board and lost reply")
     args = parser.parse_args()
-    if args.review:
+    if args.handoff:
+        handoff_demo()
+    elif args.review:
         review_demo()
     elif args.partial:
         partial_demo()

@@ -208,3 +208,43 @@ class PostingOption:
                 or type(self.applied) is not bool
                 or not all(isinstance(b, str) for b in (self.required_badge, self.cited_badge))):
             raise ValueError("Invalid posting evidence")
+
+
+@dataclass(frozen=True)
+class BoardSpec:
+    """Trusted configuration for the single-page feed example."""
+
+    company: str
+    provider: str
+    slug: str
+    endpoint: str
+    policy: int
+
+    def __post_init__(self):
+        parts = (self.company, self.provider, self.slug, self.endpoint)
+        if (not all(isinstance(s, str) and s.strip() == s and s for s in parts)
+                or type(self.policy) is not int or self.policy < 1):
+            raise ValueError("Invalid board configuration")
+
+    @property
+    def key(self):
+        return self.provider, self.slug.casefold()
+
+
+@dataclass(frozen=True)
+class FormCheck:
+    """Synthetic observation from an independent, read-only form check."""
+
+    source: str
+    route: str
+    scan: int
+    checked: int
+    upload_enabled: bool
+    accepting: bool
+
+    def ready(self, job, scan, now):
+        return (type(self.scan) is int and self.scan == scan
+                and type(self.checked) is int and type(now) is int
+                and 0 <= self.checked <= now < self.checked + 60
+                and self.source == job.source_key and self.route == job.apply_url
+                and self.upload_enabled is True and self.accepting is True)

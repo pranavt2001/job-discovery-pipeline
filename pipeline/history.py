@@ -6,6 +6,7 @@ import sqlite3
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
+from .boards import checked_listing
 from .model import Job, identity_url, iso, source_id_from_url
 from .policy import (POLICY_VERSION, publication_label, reading_state, resolve_role,
                      review_set, verified_original)
@@ -489,3 +490,87 @@ class ReviewLedger:
                 return "replayed" if prior[0] == evidence else "withheld"
             self.db.execute("INSERT INTO receipts VALUES (?, ?)", (winner.role, evidence))
             return "recorded"
+
+
+class BoardJournal:
+    """One collection window. An interrupted scan supersedes any older success."""
+
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS scans (
+                seq INTEGER PRIMARY KEY, provider TEXT NOT NULL, slug TEXT NOT NULL,
+                spec TEXT NOT NULL, listings TEXT);
+            CREATE INDEX IF NOT EXISTS board_scans ON scans(provider, slug, seq);
+            CREATE TABLE IF NOT EXISTS transfers (
+                source TEXT PRIMARY KEY, scan INTEGER NOT NULL, package TEXT NOT NULL,
+                confirmation TEXT);
+        """)
+
+    def close(self):
+        self.db.close()
+
+    @staticmethod
+    def _freeze(record):
+        return json.dumps(asdict(record), sort_keys=True)
+
+    def observe(self, board, endpoint, payload):
+        # Persist the attempt first. A failed parse leaves a visible coverage gap.
+        with self.db:
+            scan = self.db.execute(
+                "INSERT INTO scans(provider, slug, spec) VALUES (?, ?, ?)",
+                (*board.key, self._freeze(board))).lastrowid
+        jobs = checked_listing(board, endpoint, payload)
+        listings = {job.source_key: self._freeze(job) for job in jobs}
+        with self.db:
+            self.db.execute("UPDATE scans SET listings=? WHERE seq=?",
+                            (json.dumps(listings, sort_keys=True), scan))
+        return scan, jobs
+
+    def _latest(self, board):
+        row = self.db.execute(
+            "SELECT seq, spec, listings FROM scans WHERE provider=? AND slug=? "
+            "ORDER BY seq DESC LIMIT 1", board.key).fetchone()
+        if not row or row[1] != self._freeze(board) or row[2] is None:
+            return None, {}
+        return row[0], json.loads(row[2])
+
+    def due(self, roster):
+        roster = tuple(roster)
+        if not roster or len({b.key for b in roster}) != len(roster):
+            raise ValueError("Expected a nonempty roster with unique boards")
+        return [board for board in roster if self._latest(board)[0] is None]
+
+    def reserve(self, board, job, form, package, now):
+        """Return permission for one fictional handoff, even across restarts."""
+        if not isinstance(package, str) or not package.strip():
+            raise ValueError("Missing package revision")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            scan, listings = self._latest(board)
+            if (listings.get(job.source_key) != self._freeze(job)
+                    or not form.ready(job, scan, now)):
+                return "withheld"
+            inserted = self.db.execute(
+                "INSERT INTO transfers(source, scan, package) VALUES (?, ?, ?) "
+                "ON CONFLICT(source) DO NOTHING", (job.source_key, scan, package))
+            return "reserved" if inserted.rowcount else "blocked"
+
+    def confirm(self, source, scan, package, reference):
+        """Only the matching receiver receipt can resolve an uncertain transfer."""
+        if (type(scan) is not int or not isinstance(reference, str) or not reference.strip()
+                or not isinstance(package, str)):
+            raise ValueError("Invalid receipt")
+        with self.db:
+            result = self.db.execute(
+                "UPDATE transfers SET confirmation=? WHERE source=? AND scan=? AND package=? "
+                "AND (confirmation IS NULL OR confirmation=?)",
+                (reference, source, scan, package, reference))
+            if result.rowcount != 1:
+                raise ValueError("Receipt conflicts with the reserved handoff")
+
+    def status(self, source):
+        row = self.db.execute("SELECT confirmation FROM transfers WHERE source=?", (source,)).fetchone()
+        if row is None:
+            return "unstarted"
+        return "confirmed" if row[0] else "uncertain"

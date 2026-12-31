@@ -1,5 +1,5 @@
 """Integration and fault-injection checks for the offline portfolio snapshot."""
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -9,9 +9,10 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
-from pipeline.__main__ import FIXTURES, collect, demo, partial_demo, review_demo
-from pipeline.history import History, ReviewLedger
-from pipeline.model import PostingOption
+from pipeline.__main__ import FIXTURES, collect, demo, handoff_demo, partial_demo, review_demo
+from pipeline.boards import SourceError
+from pipeline.history import BoardJournal, History, ReviewLedger
+from pipeline.model import BoardSpec, FormCheck, PostingOption
 from pipeline.publication import SheetsError, cell, committed_staging
 from pipeline.replica import LostResponse, MemorySheets
 from tests.test_pipeline import GREENHOUSE, job, manifest
@@ -321,3 +322,125 @@ class ReviewTests(TestCase):
         self.book.finish(ticket, self.b, 0)
         self.assertEqual(self.book.record(plan, self.pair), "withheld")
         self.assertEqual(self.book.record(self.book.plan(self.pair), self.pair), "recorded")
+
+
+class HandoffTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "journal.sqlite"
+        self.restart()
+        fixture = json.loads(FIXTURES.read_text(encoding="utf-8"))[1]
+        self.board = BoardSpec(fixture["company"], fixture["provider"], fixture["board"], "A", 1)
+        self.page = fixture["pages"][0]
+        self.scan, jobs = self.book.observe(self.board, "A", self.page)
+        self.job, = jobs
+        self.key = self.job.source_key
+        self.proof = FormCheck(self.key, self.job.apply_url, self.scan, 10, True, True)
+
+    def restart(self):
+        self.book = BoardJournal(self.path)
+        self.addCleanup(self.book.close)
+
+    def submit_sample(self, **updates):
+        args = dict(board=self.board, job=self.job, form=self.proof, package="v1", now=10)
+        return self.book.reserve(**{**args, **updates})
+
+    def test_expansion_leaves_existing_board_current(self):
+        new = replace(self.board, slug="second", endpoint="B")
+        self.assertEqual(self.book.due([new, self.board]), [new])
+        self.book.observe(new, "B", {"jobs": []})
+        self.assertEqual(self.book.due([self.board, new]), [])
+        self.assertEqual(self.book.due([replace(new, endpoint="C")]), [replace(new, endpoint="C")])
+
+    def test_duplicate_or_empty_roster_fails(self):
+        for bad in ([], [self.board, replace(self.board, policy=2)]):
+            with self.assertRaises(ValueError):
+                self.book.due(bad)
+
+    def test_rollback_does_not_restore_old_success(self):
+        changed = replace(self.board, policy=2)
+        self.book.observe(changed, "A", self.page)
+        self.book.close()
+        self.restart()
+        self.assertEqual(self.book.due([self.board]), [self.board])
+        self.assertEqual(self.submit_sample(), "withheld")
+
+    def test_redirect_invalidates_previous_scan(self):
+        with self.assertRaises(SourceError):
+            self.book.observe(self.board, "B", self.page)
+        self.assertEqual(self.book.due([self.board]), [self.board])
+        self.assertEqual(self.submit_sample(), "withheld")
+
+    def test_bad_input_holds_the_board(self):
+        for key, value in (("isListed", 1), ("id", ""), ("applyUrl", None),
+                           ("applyUrl", self.job.apply_url + "2"), ("descriptionPlain", "")):
+            page = deepcopy(self.page)
+            page["jobs"][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(SourceError):
+                self.book.observe(self.board, "A", page)
+            self.assertEqual(self.book.due([self.board]), [self.board])
+
+    def test_incomplete_or_repeated_page_cannot_certify_coverage(self):
+        page = deepcopy(self.page)
+        page["jobs"].append(page["jobs"][0])
+        first = json.loads(FIXTURES.read_text(encoding="utf-8"))[0]["pages"][0]
+        short = dict(first, jobs=self.page["jobs"])
+        for bad in (page, short):
+            with self.assertRaises(SourceError):
+                self.book.observe(self.board, "A", bad)
+            self.assertEqual(self.book.due([self.board]), [self.board])
+
+    def test_suppressed_record_does_not_reach_handoff(self):
+        self.assertEqual(len(self.page["jobs"]), 2)
+        self.assertEqual(self.submit_sample(job=replace(self.job, posting_id="a2")), "withheld")
+
+    def test_form_requires_current_identity_and_controls(self):
+        for edit in (dict(upload_enabled=1), dict(accepting=False), dict(source="other"),
+                     dict(route=self.job.posting_url), dict(scan=True), dict(checked=11)):
+            with self.subTest(edit=edit):
+                self.assertEqual(self.submit_sample(form=replace(self.proof, **edit)), "withheld")
+        self.assertEqual(self.book.status(self.key), "unstarted")
+
+    def test_expiry_is_exclusive(self):
+        self.assertEqual(self.submit_sample(now=70), "withheld")
+        self.assertEqual(self.submit_sample(now=69), "reserved")
+
+    def test_new_scan_or_edited_terms_require_fresh_check(self):
+        self.assertEqual(self.submit_sample(job=replace(self.job, title="Other")), "withheld")
+        scan, _ = self.book.observe(self.board, "A", self.page)
+        self.assertEqual(self.submit_sample(), "withheld")
+        self.assertEqual(self.submit_sample(form=replace(self.proof, scan=scan)), "reserved")
+
+    def test_second_connection_cannot_issue_another_attempt(self):
+        with closing(BoardJournal(self.path)) as other:
+            self.assertEqual(self.submit_sample(), "reserved")
+            self.assertEqual(other.reserve(self.board, self.job, self.proof, "v2", 10), "blocked")
+            self.assertEqual(other.status(self.key), "uncertain")
+
+    def test_only_matching_receipt_can_resolve_an_interruption(self):
+        confirm = self.book.confirm
+        with self.assertRaises(ValueError):
+            confirm(self.key, self.scan, "v1", "ok")
+        self.assertEqual(self.submit_sample(), "reserved")
+        self.book.close()
+        self.restart()
+        for args in (("other", self.scan, "v1", "ok"), (self.key, self.scan + 1, "v1", "ok"),
+                     (self.key, self.scan, "v2", "ok"), (self.key, self.scan, "v1", " ")):
+            with self.assertRaises(ValueError):
+                self.book.confirm(*args)
+            self.assertEqual(self.book.status(self.key), "uncertain")
+        for _ in range(2):
+            self.book.confirm(self.key, self.scan, "v1", "ok")
+        with self.assertRaises(ValueError):
+            self.book.confirm(self.key, self.scan, "v1", "conflict")
+        self.assertEqual(self.book.status(self.key), "confirmed")
+        self.assertEqual(self.submit_sample(), "blocked")
+
+    def test_demo_runs_without_a_network(self):
+        with patch("socket.socket", side_effect=AssertionError("Unexpected network access")):
+            with redirect_stdout(StringIO()) as out:
+                handoff_demo()
+        self.assertEqual(out.getvalue().splitlines(), [
+            "Refresh  1 board after a policy change", "Old form withheld", "Handoff  reserved",
+            "Restart  uncertain", "Retry    blocked", "Receipt  confirmed"])
